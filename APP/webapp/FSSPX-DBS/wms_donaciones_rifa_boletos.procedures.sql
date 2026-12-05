@@ -64,12 +64,13 @@ CREATE PROCEDURE wms_donaciones_rifa_boleto_insertar (
   IN p_fk_proyecto    INT UNSIGNED,
   IN p_numero_boleto  INT UNSIGNED,
   IN p_tipo_seleccion ENUM('manual','azar'),
-  IN p_metodo_pago    ENUM('qr','stripe'),
+  IN p_metodo_pago    ENUM('qr','stripe','paypal'),
   IN p_fk_ficha_pago  INT UNSIGNED,
   IN p_fk_pago_stripe INT UNSIGNED,
   IN p_estatus        ENUM('apartado','vendido'),
   IN p_carrito_token  VARCHAR(40),
-  IN p_fecha_registro DATETIME
+  IN p_fecha_registro DATETIME,
+  IN p_fk_pago_paypal INT UNSIGNED
 )
 BEGIN
   DELETE FROM wms_donaciones_rifa_boletos
@@ -80,10 +81,10 @@ BEGIN
 
   INSERT INTO wms_donaciones_rifa_boletos (
     fk_proyecto, numero_boleto, tipo_seleccion, metodo_pago,
-    fk_ficha_pago, fk_pago_stripe, estatus, carrito_token, fecha_registro
+    fk_ficha_pago, fk_pago_stripe, fk_pago_paypal, estatus, carrito_token, fecha_registro
   ) VALUES (
     p_fk_proyecto, p_numero_boleto, p_tipo_seleccion, p_metodo_pago,
-    p_fk_ficha_pago, p_fk_pago_stripe, p_estatus, p_carrito_token,
+    p_fk_ficha_pago, p_fk_pago_stripe, p_fk_pago_paypal, p_estatus, p_carrito_token,
     COALESCE(p_fecha_registro, NOW())
   );
 
@@ -95,6 +96,7 @@ BEGIN
     metodo_pago,
     fk_ficha_pago,
     fk_pago_stripe,
+    fk_pago_paypal,
     estatus,
     carrito_token,
     fecha_registro
@@ -110,17 +112,21 @@ END$$
 --  1) Rollback: una reserva parcial fallo a medio carrito (ver wms_donaciones_rifa_boleto_insertar)
 --     y hay que deshacer los numeros que sí se alcanzaron a insertar en esa misma orden.
 --  2) Un pago con Stripe termina en 'fallido'/'cancelado' (ver Donaciones::actualizarEstatusPagoStripe()).
--- Exactamente uno de p_fk_ficha_pago / p_fk_pago_stripe va lleno segun p_metodo_pago (el otro NULL).
+--  3) Un pago con PayPal termina en 'fallido'/'cancelado' (ver Donaciones::actualizarEstatusPagoPaypal()).
+-- Exactamente uno de p_fk_ficha_pago / p_fk_pago_stripe / p_fk_pago_paypal va lleno segun
+-- p_metodo_pago (los otros NULL). p_fk_pago_paypal va AL FINAL de la firma (se agrego despues).
 -- --------------------------------------------------------
 CREATE PROCEDURE wms_donaciones_rifa_boletos_liberar_por_pago (
-  IN p_metodo_pago    ENUM('qr','stripe'),
+  IN p_metodo_pago    ENUM('qr','stripe','paypal'),
   IN p_fk_ficha_pago  INT UNSIGNED,
-  IN p_fk_pago_stripe INT UNSIGNED
+  IN p_fk_pago_stripe INT UNSIGNED,
+  IN p_fk_pago_paypal INT UNSIGNED
 )
 BEGIN
   DELETE FROM wms_donaciones_rifa_boletos
   WHERE (p_metodo_pago = 'qr'     AND fk_ficha_pago  = p_fk_ficha_pago)
-     OR (p_metodo_pago = 'stripe' AND fk_pago_stripe = p_fk_pago_stripe);
+     OR (p_metodo_pago = 'stripe' AND fk_pago_stripe = p_fk_pago_stripe)
+     OR (p_metodo_pago = 'paypal' AND fk_pago_paypal = p_fk_pago_paypal);
 END$$
 
 
@@ -176,15 +182,17 @@ END$$
 -- primero por tipo_proyecto.
 -- --------------------------------------------------------
 CREATE PROCEDURE wms_donaciones_rifa_boletos_marcar_vendidos (
-  IN p_metodo_pago    ENUM('qr','stripe'),
+  IN p_metodo_pago    ENUM('qr','stripe','paypal'),
   IN p_fk_ficha_pago  INT UNSIGNED,
-  IN p_fk_pago_stripe INT UNSIGNED
+  IN p_fk_pago_stripe INT UNSIGNED,
+  IN p_fk_pago_paypal INT UNSIGNED
 )
 BEGIN
   UPDATE wms_donaciones_rifa_boletos
   SET estatus = 'vendido'
   WHERE ((p_metodo_pago = 'qr'     AND fk_ficha_pago  = p_fk_ficha_pago)
-      OR (p_metodo_pago = 'stripe' AND fk_pago_stripe = p_fk_pago_stripe));
+      OR (p_metodo_pago = 'stripe' AND fk_pago_stripe = p_fk_pago_stripe)
+      OR (p_metodo_pago = 'paypal' AND fk_pago_paypal = p_fk_pago_paypal));
 END$$
 
 
@@ -194,9 +202,10 @@ END$$
 -- donante "Tus boletos: 05890, 12404" en la pantalla del QR y en la respuesta del checkout.
 -- --------------------------------------------------------
 CREATE PROCEDURE wms_donaciones_rifa_boletos_consultar_por_pago (
-  IN p_metodo_pago    ENUM('qr','stripe'),
+  IN p_metodo_pago    ENUM('qr','stripe','paypal'),
   IN p_fk_ficha_pago  INT UNSIGNED,
-  IN p_fk_pago_stripe INT UNSIGNED
+  IN p_fk_pago_stripe INT UNSIGNED,
+  IN p_fk_pago_paypal INT UNSIGNED
 )
 BEGIN
   SELECT
@@ -206,7 +215,8 @@ BEGIN
     fecha_registro
   FROM wms_donaciones_rifa_boletos
   WHERE ((p_metodo_pago = 'qr'     AND fk_ficha_pago  = p_fk_ficha_pago)
-      OR (p_metodo_pago = 'stripe' AND fk_pago_stripe = p_fk_pago_stripe))
+      OR (p_metodo_pago = 'stripe' AND fk_pago_stripe = p_fk_pago_stripe)
+      OR (p_metodo_pago = 'paypal' AND fk_pago_paypal = p_fk_pago_paypal))
   ORDER BY numero_boleto;
 END$$
 

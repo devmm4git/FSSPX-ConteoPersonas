@@ -3,9 +3,10 @@
 -- Requiere que las tablas de wms_donaciones.tables.sql ya existan, y que
 -- wms_donaciones_fichas_pago (ver wms_donaciones_pagos.tables.sql),
 -- wms_donaciones_pagos_stripe (ver wms_donaciones_pagos_stripe.tables.sql) y
--- wms_donaciones_pagos_transferencia (ver wms_donaciones_pagos_transferencia.tables.sql)
+-- wms_donaciones_pagos_transferencia (ver wms_donaciones_pagos_transferencia.tables.sql) y
+-- wms_donaciones_pagos_paypal (ver wms_donaciones_pagos_paypal.tables.sql)
 -- tambien existan: los procedures que devuelven un proyecto calculan proyecto_recaudado EN VIVO
--- sumando los pagos 'pagado' de los 3 metodos de pago (QR + Stripe + Transferencia), en vez de
+-- sumando los pagos 'pagado' de los 4 metodos de pago (QR + Stripe + Transferencia + PayPal), en vez de
 -- leer una columna que habria que ir manteniendo sincronizada a mano (eso fue justo la causa de
 -- que el recaudado se quedara en $0 aunque ya hubiera pagos confirmados). Una sola fuente de
 -- verdad: la suma real de pagos de cada metodo.
@@ -50,6 +51,7 @@ CREATE PROCEDURE wms_donaciones_proyecto_insertar (
   IN p_rifa_total_boletos INT UNSIGNED,
   IN p_fk_stripe_cuenta   INT UNSIGNED,
   IN p_fk_cuenta_deposito INT UNSIGNED,
+  IN p_fk_paypal_cuenta   INT UNSIGNED,
   IN p_responsable_nombre   VARCHAR(150),
   IN p_responsable_telefono VARCHAR(20),
   IN p_habilitar_stripe   TINYINT(1),
@@ -64,7 +66,7 @@ BEGIN
     tipo_proyecto, proyecto_estado, moneda, mostrar_meta, mostrar_totalrecaudado,
     proyecto_meta, proyecto_fecha_limite,
     rifa_rango_inicio, rifa_rango_fin, rifa_total_boletos,
-    fk_stripe_cuenta, fk_cuenta_deposito,
+    fk_stripe_cuenta, fk_cuenta_deposito, fk_paypal_cuenta,
     responsable_nombre, responsable_telefono,
     habilitar_stripe, habilitar_deposito, habilitar_paypal, habilitar_libreria
   ) VALUES (
@@ -73,7 +75,7 @@ BEGIN
     p_tipo_proyecto, p_estado, p_moneda, p_mostrar_meta, p_mostrar_totalrecaudado,
     p_meta, p_fecha_limite,
     p_rifa_rango_inicio, p_rifa_rango_fin, p_rifa_total_boletos,
-    p_fk_stripe_cuenta, p_fk_cuenta_deposito,
+    p_fk_stripe_cuenta, p_fk_cuenta_deposito, p_fk_paypal_cuenta,
     p_responsable_nombre, p_responsable_telefono,
     p_habilitar_stripe, p_habilitar_deposito, p_habilitar_paypal, p_habilitar_libreria
   );
@@ -91,6 +93,7 @@ BEGIN
     mostrar_totalrecaudado,
     fk_stripe_cuenta,
     fk_cuenta_deposito,
+    fk_paypal_cuenta,
     responsable_nombre,
     responsable_telefono,
     habilitar_stripe,
@@ -116,6 +119,12 @@ BEGIN
          WHERE dt.fk_proyecto = wms_donaciones_proyectos.id_proyecto
            AND dt.estatus_pago = 'pagado'
            AND dt.status = 1)
+      +
+      (SELECT COALESCE(SUM(pp.monto), 0)
+         FROM wms_donaciones_pagos_paypal pp
+         WHERE pp.fk_proyecto = wms_donaciones_proyectos.id_proyecto
+           AND pp.estatus_pago = 'pagado'
+           AND pp.status = 1)
     ) AS proyecto_recaudado,
     proyecto_fecha_limite,
     rifa_rango_inicio,
@@ -201,6 +210,7 @@ BEGIN
     mostrar_totalrecaudado,
     fk_stripe_cuenta,
     fk_cuenta_deposito,
+    fk_paypal_cuenta,
     responsable_nombre,
     responsable_telefono,
     habilitar_stripe,
@@ -226,6 +236,12 @@ BEGIN
          WHERE dt.fk_proyecto = wms_donaciones_proyectos.id_proyecto
            AND dt.estatus_pago = 'pagado'
            AND dt.status = 1)
+      +
+      (SELECT COALESCE(SUM(pp.monto), 0)
+         FROM wms_donaciones_pagos_paypal pp
+         WHERE pp.fk_proyecto = wms_donaciones_proyectos.id_proyecto
+           AND pp.estatus_pago = 'pagado'
+           AND pp.status = 1)
     ) AS proyecto_recaudado,
     proyecto_fecha_limite,
     rifa_rango_inicio,
@@ -265,6 +281,7 @@ BEGIN
     mostrar_totalrecaudado,
     fk_stripe_cuenta,
     fk_cuenta_deposito,
+    fk_paypal_cuenta,
     responsable_nombre,
     responsable_telefono,
     habilitar_stripe,
@@ -290,6 +307,12 @@ BEGIN
          WHERE dt.fk_proyecto = wms_donaciones_proyectos.id_proyecto
            AND dt.estatus_pago = 'pagado'
            AND dt.status = 1)
+      +
+      (SELECT COALESCE(SUM(pp.monto), 0)
+         FROM wms_donaciones_pagos_paypal pp
+         WHERE pp.fk_proyecto = wms_donaciones_proyectos.id_proyecto
+           AND pp.estatus_pago = 'pagado'
+           AND pp.status = 1)
     ) AS proyecto_recaudado,
     proyecto_fecha_limite,
     rifa_rango_inicio,
@@ -330,6 +353,7 @@ BEGIN
     mostrar_totalrecaudado,
     fk_stripe_cuenta,
     fk_cuenta_deposito,
+    fk_paypal_cuenta,
     responsable_nombre,
     responsable_telefono,
     habilitar_stripe,
@@ -355,6 +379,12 @@ BEGIN
          WHERE dt.fk_proyecto = wms_donaciones_proyectos.id_proyecto
            AND dt.estatus_pago = 'pagado'
            AND dt.status = 1)
+      +
+      (SELECT COALESCE(SUM(pp.monto), 0)
+         FROM wms_donaciones_pagos_paypal pp
+         WHERE pp.fk_proyecto = wms_donaciones_proyectos.id_proyecto
+           AND pp.estatus_pago = 'pagado'
+           AND pp.status = 1)
     ) AS proyecto_recaudado,
     proyecto_fecha_limite,
     rifa_rango_inicio,
@@ -390,6 +420,7 @@ CREATE PROCEDURE wms_donaciones_proyecto_actualizar (
   IN p_rifa_total_boletos INT UNSIGNED,
   IN p_fk_stripe_cuenta   INT UNSIGNED,
   IN p_fk_cuenta_deposito INT UNSIGNED,
+  IN p_fk_paypal_cuenta   INT UNSIGNED,
   IN p_responsable_nombre   VARCHAR(150),
   IN p_responsable_telefono VARCHAR(20),
   IN p_habilitar_stripe   TINYINT(1),
@@ -415,6 +446,7 @@ BEGIN
     rifa_total_boletos   = p_rifa_total_boletos,
     fk_stripe_cuenta     = p_fk_stripe_cuenta,
     fk_cuenta_deposito   = p_fk_cuenta_deposito,
+    fk_paypal_cuenta     = p_fk_paypal_cuenta,
     responsable_nombre   = p_responsable_nombre,
     responsable_telefono = p_responsable_telefono,
     habilitar_stripe     = p_habilitar_stripe,
@@ -437,6 +469,7 @@ BEGIN
     mostrar_totalrecaudado,
     fk_stripe_cuenta,
     fk_cuenta_deposito,
+    fk_paypal_cuenta,
     responsable_nombre,
     responsable_telefono,
     habilitar_stripe,
@@ -462,6 +495,12 @@ BEGIN
          WHERE dt.fk_proyecto = wms_donaciones_proyectos.id_proyecto
            AND dt.estatus_pago = 'pagado'
            AND dt.status = 1)
+      +
+      (SELECT COALESCE(SUM(pp.monto), 0)
+         FROM wms_donaciones_pagos_paypal pp
+         WHERE pp.fk_proyecto = wms_donaciones_proyectos.id_proyecto
+           AND pp.estatus_pago = 'pagado'
+           AND pp.status = 1)
     ) AS proyecto_recaudado,
     proyecto_fecha_limite,
     rifa_rango_inicio,
@@ -492,7 +531,8 @@ END$$
 -- --------------------------------------------------------
 -- Procedure: wms_donaciones_pagos_listar_por_proyecto
 -- Lista, paginado, las donaciones YA CONFIRMADAS ('pagado') de un proyecto combinando AMBOS
--- métodos de pago -- QR (wms_donaciones_fichas_pago) y tarjeta (wms_donaciones_pagos_stripe) --
+-- métodos de pago -- QR (wms_donaciones_fichas_pago), tarjeta (wms_donaciones_pagos_stripe),
+-- transferencia (wms_donaciones_pagos_transferencia) y PayPal (wms_donaciones_pagos_paypal) --
 -- para "Listado de Donaciones" en dash.donaciones.proyectodetalles.php. Las fichas/pagos
 -- 'pendiente' (o 'fallido'/'cancelado' en Stripe) no son donaciones reales todavia, asi que
 -- no se listan.
@@ -531,6 +571,9 @@ BEGIN
       combinado.fecha_registro,
       combinado.fecha_pago,
       combinado.stripe_payment_intent_id,
+      combinado.paypal_order_id,
+      combinado.paypal_capture_id,
+      combinado.paypal_modo,
       COUNT(*) OVER() AS total_donaciones
     FROM (
       SELECT
@@ -538,7 +581,8 @@ BEGIN
         folio_qr AS folio,
         fk_proyecto, donante_nombre, donante_apellidos, donante_correo, donante_telefono,
         monto, moneda, estatus_pago, fecha_registro, fecha_pago,
-        NULL AS stripe_payment_intent_id
+        NULL AS stripe_payment_intent_id,
+        NULL AS paypal_order_id, NULL AS paypal_capture_id, NULL AS paypal_modo
       FROM wms_donaciones_fichas_pago
       WHERE fk_proyecto = ?
         AND estatus_pago = ''pagado''
@@ -551,7 +595,8 @@ BEGIN
         folio_stripe AS folio,
         fk_proyecto, donante_nombre, donante_apellidos, donante_correo, donante_telefono,
         monto, moneda, estatus_pago, fecha_registro, fecha_pago,
-        stripe_payment_intent_id
+        stripe_payment_intent_id,
+        NULL AS paypal_order_id, NULL AS paypal_capture_id, NULL AS paypal_modo
       FROM wms_donaciones_pagos_stripe
       WHERE fk_proyecto = ?
         AND estatus_pago = ''pagado''
@@ -564,8 +609,23 @@ BEGIN
         folio_transferencia AS folio,
         fk_proyecto, donante_nombre, donante_apellidos, donante_correo, donante_telefono,
         monto, moneda, estatus_pago, fecha_registro, fecha_pago,
-        NULL AS stripe_payment_intent_id
+        NULL AS stripe_payment_intent_id,
+        NULL AS paypal_order_id, NULL AS paypal_capture_id, NULL AS paypal_modo
       FROM wms_donaciones_pagos_transferencia
+      WHERE fk_proyecto = ?
+        AND estatus_pago = ''pagado''
+        AND status = 1
+
+      UNION ALL
+
+      SELECT
+        ''paypal'' AS metodo_pago,
+        folio_paypal AS folio,
+        fk_proyecto, donante_nombre, donante_apellidos, donante_correo, donante_telefono,
+        monto, moneda, estatus_pago, fecha_registro, fecha_pago,
+        NULL AS stripe_payment_intent_id,
+        paypal_order_id, paypal_capture_id, paypal_modo
+      FROM wms_donaciones_pagos_paypal
       WHERE fk_proyecto = ?
         AND estatus_pago = ''pagado''
         AND status = 1
@@ -573,7 +633,7 @@ BEGIN
     ORDER BY combinado.fecha_pago ASC
     LIMIT ? OFFSET ?';
 
-  EXECUTE stmt USING @dp_fk_proyecto, @dp_fk_proyecto, @dp_fk_proyecto, @dp_limit, @dp_offset;
+  EXECUTE stmt USING @dp_fk_proyecto, @dp_fk_proyecto, @dp_fk_proyecto, @dp_fk_proyecto, @dp_limit, @dp_offset;
   DEALLOCATE PREPARE stmt;
 END$$
 

@@ -1,8 +1,9 @@
 -- ============================================================
 -- MODULO: Donaciones - Boletos de Rifa
 -- Archivo ADITIVO: requiere que wms_donaciones_proyectos, wms_donaciones_fichas_pago
--- (wms_donaciones_pagos.tables.sql) y wms_donaciones_pagos_stripe
--- (wms_donaciones_pagos_stripe.tables.sql) ya existan.
+-- (wms_donaciones_pagos.tables.sql), wms_donaciones_pagos_stripe
+-- (wms_donaciones_pagos_stripe.tables.sql) y wms_donaciones_pagos_paypal
+-- (wms_donaciones_pagos_paypal.tables.sql) ya existan.
 --
 -- Diseño: tabla DISPERSA (sparse), no una fila por cada numero posible del rango de la rifa
 -- (rifa_rango_inicio..rifa_rango_fin, que puede ser de decenas de miles). Un numero de boleto
@@ -10,8 +11,8 @@
 -- "no existe fila para ese numero". Esto evita pre-poblar 25,000+ filas por rifa y escala igual
 -- sin importar el tamaño del rango.
 --
--- Un boleto queda ligado a UNA orden de pago (QR o Stripe), nunca a ambas -- por eso
--- fk_ficha_pago/fk_pago_stripe son mutuamente excluyentes (ver chk_boleto_metodo_pago). Los
+-- Un boleto queda ligado a UNA orden de pago (QR, Stripe o PayPal), nunca a mas de una -- por eso
+-- fk_ficha_pago/fk_pago_stripe/fk_pago_paypal son mutuamente excluyentes (ver chk_boleto_metodo_pago). Los
 -- datos del donante NO se duplican aqui: se consultan via JOIN a la ficha/pago correspondiente.
 --
 -- Ciclo de vida de estatus:
@@ -50,10 +51,12 @@ CREATE TABLE wms_donaciones_rifa_boletos (
   tipo_seleccion   ENUM('manual','azar') NOT NULL DEFAULT 'manual',
 
   -- Mismo discriminador que wms_donaciones_pagos_listar_por_proyecto: exactamente uno de
-  -- fk_ficha_pago / fk_pago_stripe va lleno segun metodo_pago (ver chk_boleto_metodo_pago).
-  metodo_pago      ENUM('qr','stripe') NOT NULL,
+  -- fk_ficha_pago / fk_pago_stripe / fk_pago_paypal va lleno segun metodo_pago (ver
+  -- chk_boleto_metodo_pago).
+  metodo_pago      ENUM('qr','stripe','paypal') NOT NULL,
   fk_ficha_pago    INT UNSIGNED NULL,
   fk_pago_stripe   INT UNSIGNED NULL,
+  fk_pago_paypal   INT UNSIGNED NULL,
 
   estatus          ENUM('apartado','vendido') NOT NULL DEFAULT 'apartado',
 
@@ -70,6 +73,7 @@ CREATE TABLE wms_donaciones_rifa_boletos (
   UNIQUE KEY uq_boleto_proyecto_numero (fk_proyecto, numero_boleto),
   KEY idx_boleto_ficha (fk_ficha_pago),
   KEY idx_boleto_stripe (fk_pago_stripe),
+  KEY idx_boleto_paypal (fk_pago_paypal),
   KEY idx_boleto_carrito (fk_proyecto, carrito_token),
   CONSTRAINT fk_rifa_boletos_proyecto
     FOREIGN KEY (fk_proyecto) REFERENCES wms_donaciones_proyectos (id_proyecto),
@@ -77,8 +81,11 @@ CREATE TABLE wms_donaciones_rifa_boletos (
     FOREIGN KEY (fk_ficha_pago) REFERENCES wms_donaciones_fichas_pago (id_ficha_pago) ON DELETE CASCADE,
   CONSTRAINT fk_rifa_boletos_stripe
     FOREIGN KEY (fk_pago_stripe) REFERENCES wms_donaciones_pagos_stripe (id_pago_stripe) ON DELETE CASCADE,
+  CONSTRAINT fk_rifa_boletos_paypal
+    FOREIGN KEY (fk_pago_paypal) REFERENCES wms_donaciones_pagos_paypal (id_pago_paypal) ON DELETE CASCADE,
   CONSTRAINT chk_boleto_metodo_pago CHECK (
-    (metodo_pago = 'qr'     AND fk_ficha_pago  IS NOT NULL AND fk_pago_stripe IS NULL) OR
-    (metodo_pago = 'stripe' AND fk_pago_stripe IS NOT NULL AND fk_ficha_pago  IS NULL)
+    (metodo_pago = 'qr'     AND fk_ficha_pago  IS NOT NULL AND fk_pago_stripe IS NULL AND fk_pago_paypal IS NULL) OR
+    (metodo_pago = 'stripe' AND fk_pago_stripe IS NOT NULL AND fk_ficha_pago  IS NULL AND fk_pago_paypal IS NULL) OR
+    (metodo_pago = 'paypal' AND fk_pago_paypal IS NOT NULL AND fk_ficha_pago  IS NULL AND fk_pago_stripe IS NULL)
   )
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -9,6 +9,7 @@ SET FOREIGN_KEY_CHECKS = 0;
 TRUNCATE TABLE wms_donaciones_rifa_boletos;
 TRUNCATE TABLE wms_donaciones_pagos_stripe;
 TRUNCATE TABLE wms_donaciones_pagos_transferencia;
+TRUNCATE TABLE wms_donaciones_pagos_paypal;
 TRUNCATE TABLE wms_donaciones_fichas_pago;
 TRUNCATE TABLE wms_donaciones_montos_sugeridos;
 TRUNCATE TABLE wms_donaciones_proyectos;
