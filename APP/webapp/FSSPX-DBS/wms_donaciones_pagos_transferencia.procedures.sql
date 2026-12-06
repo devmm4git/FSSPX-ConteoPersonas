@@ -201,7 +201,8 @@ BEGIN
     id_pago_transferencia, folio_transferencia, fk_proyecto, fk_cuenta_deposito,
     donante_nombre, donante_apellidos, donante_correo, donante_telefono,
     monto, moneda, concepto, token_confirmacion, comprobante_url,
-    numero_autorizacion, fecha_deposito_reportada, estatus_pago, fecha_registro
+    numero_autorizacion, fecha_deposito_reportada, estatus_pago, fecha_registro,
+    fecha_comprobante
   FROM wms_donaciones_pagos_transferencia
   WHERE id_pago_transferencia = p_id_pago_transferencia;
 END$$

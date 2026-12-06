@@ -1,11 +1,24 @@
 -- ============================================================
 -- MODULO: Donaciones - Integraciones Stripe (multi-cuenta) - Procedures
--- Requiere que las tablas de wms_donaciones_stripe_cuentas.tables.sql ya existan.
+-- Requiere que las tablas de wms_donaciones_stripe_cuentas.tables.sql y
+-- wms_donaciones_cuentas_prioratos_multi.tables.sql (tabla puente
+-- wms_donaciones_stripe_cuenta_prioratos) ya existan.
 --
 -- Los campos *_secret_key_cifrado / *_webhook_secret_cifrado viajan siempre YA cifrados desde
 -- PHP (StripeCuentas::encriptar()) y se regresan siempre YA cifrados (nunca se desencriptan
 -- dentro de SQL) -- el descifrado solo pasa en PHP, justo antes de usarlos para cobrar
 -- (ver Donaciones::valideParms2GenerarPagoStripe()) o para el boton "Ver" del admin.
+--
+-- Alcance por priorato: una cuenta SIN filas en wms_donaciones_stripe_cuenta_prioratos es
+-- "general" del distrito (visible para cualquier proyecto de ese distrito); una cuenta CON filas
+-- ahi solo aplica a los prioratos marcados (puede ser más de uno a la vez). Ver
+-- StripeCuentas::reconciliarPrioratosDeCuenta(), que valida que cada priorato marcado pertenezca
+-- al mismo distrito de la cuenta antes de guardar.
+--
+-- La asignación cuenta<->proyecto YA NO se edita desde un checklist en este popup -- se sigue
+-- haciendo únicamente desde el propio formulario de Nuevo/Editar Proyecto (fk_stripe_cuenta ahi).
+-- wms_donaciones_stripe_cuenta_proyectos_asignados se conserva solo para pintar, en modo
+-- lectura, los "chips" de "Usada en:" de cada tarjeta del admin.
 -- ============================================================
 
 DROP PROCEDURE IF EXISTS wms_donaciones_stripe_cuenta_insertar;
@@ -17,6 +30,9 @@ DROP PROCEDURE IF EXISTS wms_donaciones_stripe_cuenta_proyectos_asignados;
 DROP PROCEDURE IF EXISTS wms_donaciones_proyectos_desasignar_cuenta_stripe;
 DROP PROCEDURE IF EXISTS wms_donaciones_proyecto_asignar_cuenta_stripe;
 DROP PROCEDURE IF EXISTS wms_donaciones_proyectos_listar_para_asignar;
+DROP PROCEDURE IF EXISTS wms_donaciones_stripe_cuenta_prioratos_asignados;
+DROP PROCEDURE IF EXISTS wms_donaciones_stripe_cuenta_prioratos_eliminar;
+DROP PROCEDURE IF EXISTS wms_donaciones_stripe_cuenta_priorato_asignar;
 
 DELIMITER $$
 
@@ -55,7 +71,8 @@ BEGIN
   );
 
   SELECT
-    c.id_cuenta_stripe, c.fk_distrito, d.distrito_pais, c.nombre_cuenta, c.descripcion, c.modo_activo, c.es_default,
+    c.id_cuenta_stripe, c.fk_distrito, d.distrito_pais,
+    c.nombre_cuenta, c.descripcion, c.modo_activo, c.es_default,
     c.live_publishable_key, c.live_secret_key_cifrado, c.live_webhook_secret_cifrado,
     c.test_publishable_key, c.test_secret_key_cifrado, c.test_webhook_secret_cifrado,
     c.fecha_registro
@@ -107,7 +124,8 @@ BEGIN
     AND status = 1;
 
   SELECT
-    c.id_cuenta_stripe, c.fk_distrito, d.distrito_pais, c.nombre_cuenta, c.descripcion, c.modo_activo, c.es_default,
+    c.id_cuenta_stripe, c.fk_distrito, d.distrito_pais,
+    c.nombre_cuenta, c.descripcion, c.modo_activo, c.es_default,
     c.live_publishable_key, c.live_secret_key_cifrado, c.live_webhook_secret_cifrado,
     c.test_publishable_key, c.test_secret_key_cifrado, c.test_webhook_secret_cifrado,
     c.fecha_registro
@@ -125,7 +143,8 @@ END$$
 CREATE PROCEDURE wms_donaciones_stripe_cuentas_listar ()
 BEGIN
   SELECT
-    c.id_cuenta_stripe, c.fk_distrito, d.distrito_pais, c.nombre_cuenta, c.descripcion, c.modo_activo, c.es_default,
+    c.id_cuenta_stripe, c.fk_distrito, d.distrito_pais,
+    c.nombre_cuenta, c.descripcion, c.modo_activo, c.es_default,
     c.live_publishable_key, c.live_secret_key_cifrado, c.live_webhook_secret_cifrado,
     c.test_publishable_key, c.test_secret_key_cifrado, c.test_webhook_secret_cifrado,
     c.fecha_registro
@@ -138,22 +157,33 @@ END$$
 
 -- --------------------------------------------------------
 -- Procedure: wms_donaciones_stripe_cuentas_listar_por_distrito
--- Listado ligero (solo id + nombre + es_default, sin credenciales) de las cuentas activas de UN
--- distrito -- para el <select> "Cuentas Stripe" del formulario "Nuevo Proyecto"
+-- Listado ligero (id + nombre + es_default + lista de prioratos, sin credenciales) de las cuentas
+-- activas de UN distrito -- para el <select> "Cuentas Stripe" del formulario "Nuevo Proyecto"
 -- (dash.donaciones.php). A diferencia de wms_donaciones_stripe_cuentas_listar, este SI filtra por
 -- distrito: la administracion de "Integraciones Stripe" es una vista global (cualquier admin ve
 -- todas las cuentas), pero al capturar un proyecto solo debe ofrecerse la(s) cuenta(s) del propio
 -- distrito del usuario (ver Donaciones::valideParms2ConsultarCuentasStripeDelDistrito()).
+--
+-- prioratos_ids regresa "" (cuenta general, aplica a todo el distrito) o una lista separada por
+-- comas de los id_priorato a los que la cuenta SI aplica -- el filtrado fino de "¿esta cuenta
+-- aplica al priorato elegido en el formulario?" lo hace el frontend (dash.donaciones.alta.js), no
+-- este procedure: el <select> "Priorato" puede cambiar en vivo sin volver a pedir este listado.
 -- --------------------------------------------------------
 CREATE PROCEDURE wms_donaciones_stripe_cuentas_listar_por_distrito (
   IN p_fk_distrito INT UNSIGNED
 )
 BEGIN
-  SELECT id_cuenta_stripe, nombre_cuenta, es_default
-  FROM wms_donaciones_stripe_cuentas
-  WHERE fk_distrito = p_fk_distrito
-    AND status = 1
-  ORDER BY es_default DESC, nombre_cuenta ASC;
+  SELECT
+    c.id_cuenta_stripe, c.nombre_cuenta, c.es_default,
+    (
+      SELECT GROUP_CONCAT(cp.fk_priorato ORDER BY cp.fk_priorato)
+      FROM wms_donaciones_stripe_cuenta_prioratos cp
+      WHERE cp.fk_cuenta_stripe = c.id_cuenta_stripe
+    ) AS prioratos_ids
+  FROM wms_donaciones_stripe_cuentas c
+  WHERE c.fk_distrito = p_fk_distrito
+    AND c.status = 1
+  ORDER BY c.es_default DESC, c.nombre_cuenta ASC;
 END$$
 
 
@@ -166,7 +196,8 @@ CREATE PROCEDURE wms_donaciones_stripe_cuenta_detalle (
 )
 BEGIN
   SELECT
-    c.id_cuenta_stripe, c.fk_distrito, d.distrito_pais, c.nombre_cuenta, c.descripcion, c.modo_activo, c.es_default,
+    c.id_cuenta_stripe, c.fk_distrito, d.distrito_pais,
+    c.nombre_cuenta, c.descripcion, c.modo_activo, c.es_default,
     c.live_publishable_key, c.live_secret_key_cifrado, c.live_webhook_secret_cifrado,
     c.test_publishable_key, c.test_secret_key_cifrado, c.test_webhook_secret_cifrado,
     c.fecha_registro
@@ -179,8 +210,9 @@ END$$
 
 -- --------------------------------------------------------
 -- Procedure: wms_donaciones_stripe_cuenta_proyectos_asignados
--- Proyectos actualmente asignados a una cuenta -- para pintar los "chips" de "Asignado a:" en
--- cada tarjeta y para preseleccionar el multi-select del popup "Editar".
+-- Proyectos que actualmente usan esta cuenta -- solo para pintar, en modo lectura, los chips de
+-- "Usada en:" de cada tarjeta del admin (la asignación en sí se captura en el formulario de
+-- Nuevo/Editar Proyecto, no aquí).
 -- --------------------------------------------------------
 CREATE PROCEDURE wms_donaciones_stripe_cuenta_proyectos_asignados (
   IN p_id_cuenta_stripe INT UNSIGNED
@@ -195,50 +227,50 @@ END$$
 
 
 -- --------------------------------------------------------
--- Procedure: wms_donaciones_proyectos_desasignar_cuenta_stripe
--- Libera (fk_stripe_cuenta = NULL) todos los proyectos de una cuenta -- el primer paso de
--- reconciliar la asignacion al guardar el popup (igual que
--- wms_donaciones_montos_sugeridos_eliminar_por_proyecto limpia antes de reinsertar).
+-- Procedure: wms_donaciones_stripe_cuenta_prioratos_asignados
+-- Prioratos a los que actualmente aplica una cuenta (0 filas = general, aplica a todo el
+-- distrito) -- para preseleccionar el checklist de prioratos del popup "Editar" y para armar el
+-- badge de la tarjeta.
 -- --------------------------------------------------------
-CREATE PROCEDURE wms_donaciones_proyectos_desasignar_cuenta_stripe (
+CREATE PROCEDURE wms_donaciones_stripe_cuenta_prioratos_asignados (
   IN p_id_cuenta_stripe INT UNSIGNED
 )
 BEGIN
-  UPDATE wms_donaciones_proyectos
-  SET fk_stripe_cuenta = NULL
-  WHERE fk_stripe_cuenta = p_id_cuenta_stripe;
+  SELECT pr.id_priorato, pr.priorato_nombre
+  FROM wms_donaciones_stripe_cuenta_prioratos cp
+  INNER JOIN wms_prioratos pr ON pr.id_priorato = cp.fk_priorato
+  WHERE cp.fk_cuenta_stripe = p_id_cuenta_stripe
+  ORDER BY pr.priorato_nombre;
 END$$
 
 
 -- --------------------------------------------------------
--- Procedure: wms_donaciones_proyecto_asignar_cuenta_stripe
--- Asigna un proyecto a una cuenta. El controller la llama una vez por cada proyecto marcado en
--- el multi-select del popup, despues de desasignar los vigentes.
+-- Procedure: wms_donaciones_stripe_cuenta_prioratos_eliminar
+-- Quita todas las relaciones priorato<->cuenta vigentes -- primer paso para reconciliar el
+-- checklist al guardar el popup (igual que wms_donaciones_montos_sugeridos_eliminar_por_proyecto
+-- limpia antes de reinsertar).
 -- --------------------------------------------------------
-CREATE PROCEDURE wms_donaciones_proyecto_asignar_cuenta_stripe (
-  IN p_id_proyecto      INT UNSIGNED,
+CREATE PROCEDURE wms_donaciones_stripe_cuenta_prioratos_eliminar (
   IN p_id_cuenta_stripe INT UNSIGNED
 )
 BEGIN
-  UPDATE wms_donaciones_proyectos
-  SET fk_stripe_cuenta = p_id_cuenta_stripe
-  WHERE id_proyecto = p_id_proyecto
-    AND status = 1;
+  DELETE FROM wms_donaciones_stripe_cuenta_prioratos
+  WHERE fk_cuenta_stripe = p_id_cuenta_stripe;
 END$$
 
 
 -- --------------------------------------------------------
--- Procedure: wms_donaciones_proyectos_listar_para_asignar
--- Listado ligero (id + titulo + cuenta actualmente asignada) de todos los proyectos activos,
--- para armar el multi-select "Asignar a Proyectos" del popup -- sin filtrar por distrito: la
--- administracion de pasarelas de pago es una vista global, no por parroquia.
+-- Procedure: wms_donaciones_stripe_cuenta_priorato_asignar
+-- Marca un priorato como válido para una cuenta. El controller la llama una vez por cada priorato
+-- marcado en el checklist del popup, después de limpiar las relaciones vigentes.
 -- --------------------------------------------------------
-CREATE PROCEDURE wms_donaciones_proyectos_listar_para_asignar ()
+CREATE PROCEDURE wms_donaciones_stripe_cuenta_priorato_asignar (
+  IN p_id_cuenta_stripe INT UNSIGNED,
+  IN p_id_priorato      INT UNSIGNED
+)
 BEGIN
-  SELECT id_proyecto, proyecto_titulo, fk_stripe_cuenta
-  FROM wms_donaciones_proyectos
-  WHERE status = 1
-  ORDER BY proyecto_titulo;
+  INSERT INTO wms_donaciones_stripe_cuenta_prioratos (fk_cuenta_stripe, fk_priorato)
+  VALUES (p_id_cuenta_stripe, p_id_priorato);
 END$$
 
 DELIMITER ;

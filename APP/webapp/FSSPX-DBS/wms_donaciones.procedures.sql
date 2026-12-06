@@ -36,6 +36,8 @@ DELIMITER $$
 -- --------------------------------------------------------
 CREATE PROCEDURE wms_donaciones_proyecto_insertar (
   IN p_fk_distrito        INT UNSIGNED,
+  -- FASE 2: NULL = proyecto de todo el distrito; con valor = proyecto de ESE priorato.
+  IN p_fk_priorato        INT UNSIGNED,
   IN p_titulo             VARCHAR(150),
   IN p_descripcion        TEXT,
   IN p_imagen             VARCHAR(255),
@@ -57,32 +59,41 @@ CREATE PROCEDURE wms_donaciones_proyecto_insertar (
   IN p_habilitar_stripe   TINYINT(1),
   IN p_habilitar_deposito TINYINT(1),
   IN p_habilitar_paypal   TINYINT(1),
-  IN p_habilitar_libreria TINYINT(1)
+  IN p_habilitar_libreria TINYINT(1),
+  -- Notificaciones por correo al administrador del proyecto (ver wms_donaciones_notificaciones.tables.sql):
+  -- correo_notificaciones NULL/'' = nadie se notifica, sin importar los 3 flags siguientes.
+  IN p_correo_notificaciones VARCHAR(200),
+  IN p_notificar_stripe      TINYINT(1),
+  IN p_notificar_paypal      TINYINT(1),
+  IN p_notificar_depositos   TINYINT(1)
 )
 BEGIN
   INSERT INTO wms_donaciones_proyectos (
-    fk_distrito,
+    fk_distrito, fk_priorato,
     proyecto_titulo, proyecto_descripcion, proyecto_imagen,
     tipo_proyecto, proyecto_estado, moneda, mostrar_meta, mostrar_totalrecaudado,
     proyecto_meta, proyecto_fecha_limite,
     rifa_rango_inicio, rifa_rango_fin, rifa_total_boletos,
     fk_stripe_cuenta, fk_cuenta_deposito, fk_paypal_cuenta,
     responsable_nombre, responsable_telefono,
-    habilitar_stripe, habilitar_deposito, habilitar_paypal, habilitar_libreria
+    habilitar_stripe, habilitar_deposito, habilitar_paypal, habilitar_libreria,
+    correo_notificaciones, notificar_stripe, notificar_paypal, notificar_depositos
   ) VALUES (
-    p_fk_distrito,
+    p_fk_distrito, p_fk_priorato,
     p_titulo, p_descripcion, p_imagen,
     p_tipo_proyecto, p_estado, p_moneda, p_mostrar_meta, p_mostrar_totalrecaudado,
     p_meta, p_fecha_limite,
     p_rifa_rango_inicio, p_rifa_rango_fin, p_rifa_total_boletos,
     p_fk_stripe_cuenta, p_fk_cuenta_deposito, p_fk_paypal_cuenta,
     p_responsable_nombre, p_responsable_telefono,
-    p_habilitar_stripe, p_habilitar_deposito, p_habilitar_paypal, p_habilitar_libreria
+    p_habilitar_stripe, p_habilitar_deposito, p_habilitar_paypal, p_habilitar_libreria,
+    p_correo_notificaciones, p_notificar_stripe, p_notificar_paypal, p_notificar_depositos
   );
 
   SELECT
     id_proyecto,
     fk_distrito,
+    fk_priorato,
     proyecto_titulo,
     proyecto_descripcion,
     proyecto_imagen,
@@ -100,6 +111,10 @@ BEGIN
     habilitar_deposito,
     habilitar_paypal,
     habilitar_libreria,
+    correo_notificaciones,
+    notificar_stripe,
+    notificar_paypal,
+    notificar_depositos,
     proyecto_meta,
     (
       (SELECT COALESCE(SUM(fp.monto), 0)
@@ -192,6 +207,9 @@ END$$
 -- --------------------------------------------------------
 CREATE PROCEDURE wms_donaciones_proyectos_consultar (
   IN p_fk_distrito   INT UNSIGNED,
+  -- FASE 2: NULL/0 = sin filtrar (ve todos los prioratos del distrito, uso de maestra_distrito);
+  -- con valor = solo los de ESE priorato (uso de maestra_priorato/usuario).
+  IN p_fk_priorato   INT UNSIGNED,
   IN p_search        VARCHAR(150),
   IN p_tipo_proyecto VARCHAR(20),
   IN p_estado        VARCHAR(20)
@@ -200,6 +218,7 @@ BEGIN
   SELECT
     id_proyecto,
     fk_distrito,
+    fk_priorato,
     proyecto_titulo,
     proyecto_descripcion,
     proyecto_imagen,
@@ -217,6 +236,10 @@ BEGIN
     habilitar_deposito,
     habilitar_paypal,
     habilitar_libreria,
+    correo_notificaciones,
+    notificar_stripe,
+    notificar_paypal,
+    notificar_depositos,
     proyecto_meta,
     (
       (SELECT COALESCE(SUM(fp.monto), 0)
@@ -251,6 +274,7 @@ BEGIN
   FROM wms_donaciones_proyectos
   WHERE status = 1
     AND fk_distrito = p_fk_distrito
+    AND (p_fk_priorato IS NULL OR p_fk_priorato = 0 OR fk_priorato = p_fk_priorato)
     AND (p_search IS NULL OR p_search = '' OR
          proyecto_titulo LIKE CONCAT('%', p_search, '%') OR
          proyecto_descripcion LIKE CONCAT('%', p_search, '%'))
@@ -271,6 +295,7 @@ BEGIN
   SELECT
     id_proyecto,
     fk_distrito,
+    fk_priorato,
     proyecto_titulo,
     proyecto_descripcion,
     proyecto_imagen,
@@ -288,6 +313,10 @@ BEGIN
     habilitar_deposito,
     habilitar_paypal,
     habilitar_libreria,
+    correo_notificaciones,
+    notificar_stripe,
+    notificar_paypal,
+    notificar_depositos,
     proyecto_meta,
     (
       (SELECT COALESCE(SUM(fp.monto), 0)
@@ -343,6 +372,7 @@ BEGIN
   SELECT
     id_proyecto,
     fk_distrito,
+    fk_priorato,
     proyecto_titulo,
     proyecto_descripcion,
     proyecto_imagen,
@@ -360,6 +390,10 @@ BEGIN
     habilitar_deposito,
     habilitar_paypal,
     habilitar_libreria,
+    correo_notificaciones,
+    notificar_stripe,
+    notificar_paypal,
+    notificar_depositos,
     proyecto_meta,
     (
       (SELECT COALESCE(SUM(fp.monto), 0)
@@ -405,6 +439,8 @@ END$$
 -- --------------------------------------------------------
 CREATE PROCEDURE wms_donaciones_proyecto_actualizar (
   IN p_id_proyecto        INT UNSIGNED,
+  -- FASE 2: NULL = proyecto de todo el distrito; con valor = proyecto de ESE priorato.
+  IN p_fk_priorato        INT UNSIGNED,
   IN p_titulo             VARCHAR(150),
   IN p_descripcion        TEXT,
   IN p_imagen             VARCHAR(255),
@@ -426,11 +462,16 @@ CREATE PROCEDURE wms_donaciones_proyecto_actualizar (
   IN p_habilitar_stripe   TINYINT(1),
   IN p_habilitar_deposito TINYINT(1),
   IN p_habilitar_paypal   TINYINT(1),
-  IN p_habilitar_libreria TINYINT(1)
+  IN p_habilitar_libreria TINYINT(1),
+  IN p_correo_notificaciones VARCHAR(200),
+  IN p_notificar_stripe      TINYINT(1),
+  IN p_notificar_paypal      TINYINT(1),
+  IN p_notificar_depositos   TINYINT(1)
 )
 BEGIN
   UPDATE wms_donaciones_proyectos
   SET
+    fk_priorato          = p_fk_priorato,
     proyecto_titulo      = p_titulo,
     proyecto_descripcion = p_descripcion,
     proyecto_imagen      = p_imagen,
@@ -452,13 +493,18 @@ BEGIN
     habilitar_stripe     = p_habilitar_stripe,
     habilitar_deposito   = p_habilitar_deposito,
     habilitar_paypal     = p_habilitar_paypal,
-    habilitar_libreria   = p_habilitar_libreria
+    habilitar_libreria   = p_habilitar_libreria,
+    correo_notificaciones = p_correo_notificaciones,
+    notificar_stripe      = p_notificar_stripe,
+    notificar_paypal      = p_notificar_paypal,
+    notificar_depositos   = p_notificar_depositos
   WHERE id_proyecto = p_id_proyecto
     AND status = 1;
 
   SELECT
     id_proyecto,
     fk_distrito,
+    fk_priorato,
     proyecto_titulo,
     proyecto_descripcion,
     proyecto_imagen,
@@ -476,6 +522,10 @@ BEGIN
     habilitar_deposito,
     habilitar_paypal,
     habilitar_libreria,
+    correo_notificaciones,
+    notificar_stripe,
+    notificar_paypal,
+    notificar_depositos,
     proyecto_meta,
     (
       (SELECT COALESCE(SUM(fp.monto), 0)

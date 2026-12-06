@@ -1,11 +1,22 @@
 -- ============================================================
 -- MODULO: Donaciones - Integraciones PayPal (multi-cuenta) - Procedures
--- Requiere que la tabla de wms_donaciones_paypal_cuentas.tables.sql ya exista.
+-- Requiere que la tabla de wms_donaciones_paypal_cuentas.tables.sql y
+-- wms_donaciones_cuentas_prioratos_multi.tables.sql (tabla puente
+-- wms_donaciones_paypal_cuenta_prioratos) ya existan.
 --
 -- El campo *_client_secret_cifrado viaja siempre YA cifrado desde PHP
--- (PaypalCuentas::encriptar()) y se regresa siempre YA cifrado (nunca se desencripta dentro de
+-- (PaypalCuentas::encriptar()) y se regresa siempre YA cifrado (nunca se descifra dentro de
 -- SQL) -- el descifrado solo pasa en PHP, justo antes de usarlo para pedir el token OAuth2 de
 -- PayPal (ver PaypalCuentas::obtenerCredencialesParaProyecto()) o para el boton "Ver" del admin.
+--
+-- Alcance por priorato: mismo criterio que wms_donaciones_stripe_cuentas.procedures.sql -- una
+-- cuenta SIN filas en wms_donaciones_paypal_cuenta_prioratos es "general" del distrito; una
+-- cuenta CON filas ahi solo aplica a los prioratos marcados (puede ser más de uno a la vez).
+--
+-- La asignación cuenta<->proyecto YA NO se edita desde un checklist en este popup -- se sigue
+-- haciendo únicamente desde el propio formulario de Nuevo/Editar Proyecto (fk_paypal_cuenta ahi).
+-- wms_donaciones_paypal_cuenta_proyectos_asignados se conserva solo para pintar, en modo
+-- lectura, los "chips" de "Usada en:" de cada tarjeta del admin.
 -- ============================================================
 
 DROP PROCEDURE IF EXISTS wms_donaciones_paypal_cuenta_insertar;
@@ -17,6 +28,9 @@ DROP PROCEDURE IF EXISTS wms_donaciones_paypal_cuenta_proyectos_asignados;
 DROP PROCEDURE IF EXISTS wms_donaciones_proyectos_desasignar_cuenta_paypal;
 DROP PROCEDURE IF EXISTS wms_donaciones_proyecto_asignar_cuenta_paypal;
 DROP PROCEDURE IF EXISTS wms_donaciones_proyectos_listar_para_asignar_paypal;
+DROP PROCEDURE IF EXISTS wms_donaciones_paypal_cuenta_prioratos_asignados;
+DROP PROCEDURE IF EXISTS wms_donaciones_paypal_cuenta_prioratos_eliminar;
+DROP PROCEDURE IF EXISTS wms_donaciones_paypal_cuenta_priorato_asignar;
 
 DELIMITER $$
 
@@ -54,7 +68,8 @@ BEGIN
   );
 
   SELECT
-    c.id_cuenta_paypal, c.fk_distrito, d.distrito_pais, c.nombre_cuenta, c.descripcion, c.modo_activo, c.es_default,
+    c.id_cuenta_paypal, c.fk_distrito, d.distrito_pais,
+    c.nombre_cuenta, c.descripcion, c.modo_activo, c.es_default,
     c.live_client_id, c.live_client_secret_cifrado, c.live_webhook_id,
     c.test_client_id, c.test_client_secret_cifrado, c.test_webhook_id,
     c.fecha_registro
@@ -107,7 +122,8 @@ BEGIN
     AND status = 1;
 
   SELECT
-    c.id_cuenta_paypal, c.fk_distrito, d.distrito_pais, c.nombre_cuenta, c.descripcion, c.modo_activo, c.es_default,
+    c.id_cuenta_paypal, c.fk_distrito, d.distrito_pais,
+    c.nombre_cuenta, c.descripcion, c.modo_activo, c.es_default,
     c.live_client_id, c.live_client_secret_cifrado, c.live_webhook_id,
     c.test_client_id, c.test_client_secret_cifrado, c.test_webhook_id,
     c.fecha_registro
@@ -125,7 +141,8 @@ END$$
 CREATE PROCEDURE wms_donaciones_paypal_cuentas_listar ()
 BEGIN
   SELECT
-    c.id_cuenta_paypal, c.fk_distrito, d.distrito_pais, c.nombre_cuenta, c.descripcion, c.modo_activo, c.es_default,
+    c.id_cuenta_paypal, c.fk_distrito, d.distrito_pais,
+    c.nombre_cuenta, c.descripcion, c.modo_activo, c.es_default,
     c.live_client_id, c.live_client_secret_cifrado, c.live_webhook_id,
     c.test_client_id, c.test_client_secret_cifrado, c.test_webhook_id,
     c.fecha_registro
@@ -138,20 +155,26 @@ END$$
 
 -- --------------------------------------------------------
 -- Procedure: wms_donaciones_paypal_cuentas_listar_por_distrito
--- Listado ligero (solo id + nombre + es_default, sin credenciales) de las cuentas activas de UN
--- distrito -- para un futuro <select> "Cuenta Paypal" en el formulario "Nuevo Proyecto" (siguiente
--- capa, cuando se conecte la ejecucion real de pagos) -- mismo patron que
--- wms_donaciones_stripe_cuentas_listar_por_distrito.
+-- Listado ligero (id + nombre + es_default + lista de prioratos, sin credenciales) de las cuentas
+-- activas de UN distrito -- para el <select> "Cuenta Paypal" del formulario "Nuevo Proyecto".
+-- El filtrado fino por priorato (¿aplica al priorato elegido en el formulario?) lo hace el
+-- frontend, mismo criterio que wms_donaciones_stripe_cuentas_listar_por_distrito.
 -- --------------------------------------------------------
 CREATE PROCEDURE wms_donaciones_paypal_cuentas_listar_por_distrito (
   IN p_fk_distrito INT UNSIGNED
 )
 BEGIN
-  SELECT id_cuenta_paypal, nombre_cuenta, es_default
-  FROM wms_donaciones_paypal_cuentas
-  WHERE fk_distrito = p_fk_distrito
-    AND status = 1
-  ORDER BY es_default DESC, nombre_cuenta ASC;
+  SELECT
+    c.id_cuenta_paypal, c.nombre_cuenta, c.es_default,
+    (
+      SELECT GROUP_CONCAT(cp.fk_priorato ORDER BY cp.fk_priorato)
+      FROM wms_donaciones_paypal_cuenta_prioratos cp
+      WHERE cp.fk_cuenta_paypal = c.id_cuenta_paypal
+    ) AS prioratos_ids
+  FROM wms_donaciones_paypal_cuentas c
+  WHERE c.fk_distrito = p_fk_distrito
+    AND c.status = 1
+  ORDER BY c.es_default DESC, c.nombre_cuenta ASC;
 END$$
 
 
@@ -164,7 +187,8 @@ CREATE PROCEDURE wms_donaciones_paypal_cuenta_detalle (
 )
 BEGIN
   SELECT
-    c.id_cuenta_paypal, c.fk_distrito, d.distrito_pais, c.nombre_cuenta, c.descripcion, c.modo_activo, c.es_default,
+    c.id_cuenta_paypal, c.fk_distrito, d.distrito_pais,
+    c.nombre_cuenta, c.descripcion, c.modo_activo, c.es_default,
     c.live_client_id, c.live_client_secret_cifrado, c.live_webhook_id,
     c.test_client_id, c.test_client_secret_cifrado, c.test_webhook_id,
     c.fecha_registro
@@ -177,8 +201,9 @@ END$$
 
 -- --------------------------------------------------------
 -- Procedure: wms_donaciones_paypal_cuenta_proyectos_asignados
--- Proyectos actualmente asignados a una cuenta -- para pintar los "chips" de "Asignado a:" en
--- cada tarjeta y para preseleccionar el multi-select del popup "Editar".
+-- Proyectos que actualmente usan esta cuenta -- solo para pintar, en modo lectura, los chips de
+-- "Usada en:" de cada tarjeta del admin (la asignación en sí se captura en el formulario de
+-- Nuevo/Editar Proyecto, no aquí).
 -- --------------------------------------------------------
 CREATE PROCEDURE wms_donaciones_paypal_cuenta_proyectos_asignados (
   IN p_id_cuenta_paypal INT UNSIGNED
@@ -193,51 +218,49 @@ END$$
 
 
 -- --------------------------------------------------------
--- Procedure: wms_donaciones_proyectos_desasignar_cuenta_paypal
--- Libera (fk_paypal_cuenta = NULL) todos los proyectos de una cuenta -- primer paso al
--- reconciliar la asignacion al guardar el popup (mismo patron que
--- wms_donaciones_proyectos_desasignar_cuenta_stripe).
+-- Procedure: wms_donaciones_paypal_cuenta_prioratos_asignados
+-- Prioratos a los que actualmente aplica una cuenta (0 filas = general, aplica a todo el
+-- distrito) -- para preseleccionar el checklist de prioratos del popup "Editar" y para armar el
+-- badge de la tarjeta.
 -- --------------------------------------------------------
-CREATE PROCEDURE wms_donaciones_proyectos_desasignar_cuenta_paypal (
+CREATE PROCEDURE wms_donaciones_paypal_cuenta_prioratos_asignados (
   IN p_id_cuenta_paypal INT UNSIGNED
 )
 BEGIN
-  UPDATE wms_donaciones_proyectos
-  SET fk_paypal_cuenta = NULL
-  WHERE fk_paypal_cuenta = p_id_cuenta_paypal;
+  SELECT pr.id_priorato, pr.priorato_nombre
+  FROM wms_donaciones_paypal_cuenta_prioratos cp
+  INNER JOIN wms_prioratos pr ON pr.id_priorato = cp.fk_priorato
+  WHERE cp.fk_cuenta_paypal = p_id_cuenta_paypal
+  ORDER BY pr.priorato_nombre;
 END$$
 
 
 -- --------------------------------------------------------
--- Procedure: wms_donaciones_proyecto_asignar_cuenta_paypal
--- Asigna un proyecto a una cuenta. El controller la llama una vez por cada proyecto marcado en
--- el multi-select del popup, despues de desasignar los vigentes.
+-- Procedure: wms_donaciones_paypal_cuenta_prioratos_eliminar
+-- Quita todas las relaciones priorato<->cuenta vigentes -- primer paso para reconciliar el
+-- checklist al guardar el popup (mismo patron que wms_donaciones_stripe_cuenta_prioratos_eliminar).
 -- --------------------------------------------------------
-CREATE PROCEDURE wms_donaciones_proyecto_asignar_cuenta_paypal (
-  IN p_id_proyecto      INT UNSIGNED,
+CREATE PROCEDURE wms_donaciones_paypal_cuenta_prioratos_eliminar (
   IN p_id_cuenta_paypal INT UNSIGNED
 )
 BEGIN
-  UPDATE wms_donaciones_proyectos
-  SET fk_paypal_cuenta = p_id_cuenta_paypal
-  WHERE id_proyecto = p_id_proyecto
-    AND status = 1;
+  DELETE FROM wms_donaciones_paypal_cuenta_prioratos
+  WHERE fk_cuenta_paypal = p_id_cuenta_paypal;
 END$$
 
 
 -- --------------------------------------------------------
--- Procedure: wms_donaciones_proyectos_listar_para_asignar_paypal
--- Listado ligero (id + titulo + cuenta Paypal actualmente asignada) de todos los proyectos
--- activos, para armar el multi-select "Asignar a Proyectos" del popup -- sin filtrar por
--- distrito (vista global, mismo criterio que wms_donaciones_proyectos_listar_para_asignar de
--- Stripe; no se reutiliza esa misma porque regresa fk_stripe_cuenta, no fk_paypal_cuenta).
+-- Procedure: wms_donaciones_paypal_cuenta_priorato_asignar
+-- Marca un priorato como válido para una cuenta. El controller la llama una vez por cada priorato
+-- marcado en el checklist del popup, después de limpiar las relaciones vigentes.
 -- --------------------------------------------------------
-CREATE PROCEDURE wms_donaciones_proyectos_listar_para_asignar_paypal ()
+CREATE PROCEDURE wms_donaciones_paypal_cuenta_priorato_asignar (
+  IN p_id_cuenta_paypal INT UNSIGNED,
+  IN p_id_priorato      INT UNSIGNED
+)
 BEGIN
-  SELECT id_proyecto, proyecto_titulo, fk_paypal_cuenta
-  FROM wms_donaciones_proyectos
-  WHERE status = 1
-  ORDER BY proyecto_titulo;
+  INSERT INTO wms_donaciones_paypal_cuenta_prioratos (fk_cuenta_paypal, fk_priorato)
+  VALUES (p_id_cuenta_paypal, p_id_priorato);
 END$$
 
 DELIMITER ;
